@@ -153,9 +153,7 @@ select_system_packages() {
 is_install_meta_file() {
   local rel_path="$1"
 
-  # Files Stow ignores and never links (mirror scripts/stow-select --ignore).
-  # These are skipped by verification so a package may carry repo-management
-  # files (git metadata, stow markers) without a phantom "missing link" failure.
+  # Skip repository metadata in system verification unless explicitly manifested.
   case "$rel_path" in
     .gitkeep|*/.gitkeep|.stow-local-ignore|*/.stow-local-ignore)
       return 0
@@ -248,20 +246,17 @@ compare_system_content() {
 verify_user_package() {
   local package="$1"
   local install_dir="$repo_root/packages/$package/install"
-  local source rel_path dest hook
+  local paths rel_path dest hook
   local failures=0
-  typeset -a sources
 
   [[ -d "$target" ]] || die "target directory does not exist: $target"
 
   print -- "Verifying user package: $package"
-  sources=("$install_dir"/**/*(DN.) "$install_dir"/**/*(DN@))
-
-  for source in "${sources[@]}"; do
-    rel_path="${source#$install_dir/}"
-    is_install_meta_file "$rel_path" && continue
+  paths="$(python3 -IB "$repo_root/scripts/stow_user_inventory.py" "$repo_root" "$package")" || return 1
+  for rel_path in "${(@0)paths}"; do
+    [[ -n "$rel_path" ]] || continue
     dest="$target/$rel_path"
-    verify_stow_link "$source" "$dest" "$rel_path" || failures=$(( failures + 1 ))
+    verify_stow_link "$install_dir/$rel_path" "$dest" "$rel_path" || failures=$(( failures + 1 ))
   done
 
   if (( failures > 0 )); then

@@ -23,5 +23,6 @@ scripts/rebind-user-package
 scripts/runner-canonical-docs.txt
 scripts/runner-canonical-files.txt
 scripts/stow-select
+scripts/stow_user_inventory.py
 scripts/sync-runner
 scripts/system-copy-select

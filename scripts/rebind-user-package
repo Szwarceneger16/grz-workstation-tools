@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+from runpy import run_path
 import shlex
 import shutil
 import signal
@@ -16,6 +17,8 @@ import subprocess
 import sys
 import tempfile
 import uuid
+
+expected_paths = run_path(str(Path(__file__).with_name('stow_user_inventory.py')))['expected_paths']
 
 
 class Refusal(Exception):
@@ -76,43 +79,21 @@ def relative(value):
     return value
 
 
-IGNORES = (
-    r'(^|/)\.git(/|$)', r'(^|/)\.gitignore$', r'(^|/)\.gitattributes$',
-    r'(^|/)\.gitmodules$', r'(^|/)\.gitkeep$', r'(^|/)\.stow-local-ignore$',
-    r'(^|/)(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.tox|\.nox)(/|$)',
-    r'\.py[co]$', r'(^|/)\.DS_Store$', r'(^|/)Thumbs\.db$', r'~$', r'\.sw[opx]$',
-    r'(^|/)\.#', r'(^|/)#.*#$',
-)
-
-
-def unreadable_tree(error):
-    raise Refusal('cannot enumerate the complete package tree') from error
-
-
 def inventory(repo, package):
     source = repo / 'packages' / package / 'install'
     directories(source)
     directories(repo / 'stow')
-    link = repo / 'stow' / package
-    require(link.is_symlink() and os.readlink(link) == f'../packages/{package}/install',
-            f'invalid Stow package mapping: {link}')
+    paths, policy = expected_paths(repo, package)
     records = {}
-    for directory, dirs, files in os.walk(source, followlinks=False, onerror=unreadable_tree):
-        for name in sorted(dirs + files):
-            p = Path(directory) / name
-            rel = p.relative_to(source).as_posix()
-            require(name != '.stow-local-ignore', 'custom Stow ignore policy is not supported by rebind')
-            if any(re.search(pattern, rel) for pattern in IGNORES):
-                if name in dirs:
-                    dirs.remove(name)
-                continue
-            s = p.lstat()
-            require(stat.S_ISREG(s.st_mode) or stat.S_ISDIR(s.st_mode), f'non-regular package entry: {rel}')
-            relative(rel + '/entry' if p.is_dir() else rel)
-            if stat.S_ISREG(s.st_mode):
-                records[rel] = (identity(p), hashlib.sha256(p.read_bytes()).hexdigest())
+    for rel in sorted(paths):
+        path = source / relative(rel)
+        directories(path.parent)
+        entry = identity(path)
+        require(entry is not None and stat.S_ISREG(entry[2]), f'non-regular package entry: {rel}')
+        records[rel] = (entry, hashlib.sha256(path.read_bytes()).hexdigest())
+        require(identity(path) == entry, f'package entry changed during inventory: {rel}')
     require(records, f'empty user package: {package}')
-    return records
+    return records, policy
 
 
 def mappings(repo, package, files):
@@ -151,7 +132,7 @@ def refresh_plan(repo, target, package, roots, snapshot):
 
 
 def source_unchanged(fresh, snapshot):
-    keys = ('files', 'legacy', 'mapping', 'renames')
+    keys = ('files', 'legacy', 'stow_policies', 'mapping', 'renames')
     return all(fresh[key] == snapshot[key] for key in keys) and (
         fresh.get('lost_sources') == snapshot.get('lost_sources') and
         fresh.get('force_links') == snapshot.get('force_links'))
@@ -176,10 +157,16 @@ def safe_target_parents(target, path):
 def plan(repo, target, package, roots, recover_dangling=False, force_links=False):
     directories(target)
     safe_target_parents(target, target / '.runner-root-proof')
-    files = inventory(repo, package)
+    files, policy = inventory(repo, package)
     renames, mapping_state = mappings(repo, package, files)
     lost_sources = lost_source_state(roots) if recover_dangling else None
-    legacy = {str(root): {} if recover_dangling else inventory(root, package) for root in roots}
+    legacy = {}
+    policies = {str(repo): policy}
+    for root in roots:
+        if recover_dangling:
+            legacy[str(root)] = {}
+        else:
+            legacy[str(root)], policies[str(root)] = inventory(root, package)
     source_roots = [repo, *roots]
     source_root_ids = {entry[:2] for root in source_roots if (entry := identity(root))}
     rows = []
@@ -264,8 +251,8 @@ def plan(repo, target, package, roots, recover_dangling=False, force_links=False
                      'content_changed': changed, 'from_repo': owner or lost_owner})
     for row in rows:
         row['content_changed'] |= renamed_changes.get(row['path'], False)
-    result = {'files': files, 'legacy': legacy, 'mapping': mapping_state, 'renames': renames, 'parents': parents,
-              'rows': rows, 'conflicts': conflicts}
+    result = {'files': files, 'legacy': legacy, 'stow_policies': policies, 'mapping': mapping_state,
+              'renames': renames, 'parents': parents, 'rows': rows, 'conflicts': conflicts}
     if recover_dangling:
         result.update(recover_dangling=True, lost_sources=lost_sources)
     if force_links:
@@ -276,7 +263,7 @@ def plan(repo, target, package, roots, recover_dangling=False, force_links=False
 def discover_sources(repo, target, package):
     """Inspect exact declared destinations, never enumerate target directories."""
     directories(target)
-    files = inventory(repo, package)
+    files, _ = inventory(repo, package)
     renames, _ = mappings(repo, package, files)
     roots = set()
     for rel in sorted(set(files) | set(renames)):
@@ -339,7 +326,6 @@ def prepare(repo, target, package, explicit_roots, recover_dangling=False, force
         if row['from_repo'] is not None:
             print(f'  from repository: {row["from_repo"]}')
     require(not snapshot['conflicts'], 'conflicts or unmapped legacy residue; no changes made')
-    stow_projection(repo, package, snapshot['files'])
     return roots, snapshot
 
 
@@ -420,32 +406,6 @@ def prepare_batch(repo, target, explicit_roots, recover_dangling=False, force_li
                                         'retained_changes': 0}} for name in selection['selected']})
         raise
     return selection, prepared, failures
-
-
-def stow_projection(repo, package, files):
-    stow = shutil.which('stow')
-    require(stow, 'GNU Stow is required')
-    with tempfile.TemporaryDirectory(prefix='runner-rebind-projection-', dir='/tmp') as directory:
-        scratch = Path(directory)
-        projected = scratch / 'target'
-        projected.mkdir()
-        args = [stow, '--dir', str(repo / 'stow'), '--target', str(projected), '--no-folding']
-        args += ['--ignore=' + pattern for pattern in IGNORES]
-        args += ['--stow', '--', package]
-        result = subprocess.run(args, cwd=scratch, env={'PATH': os.environ['PATH'], 'HOME': str(scratch)},
-                                capture_output=True, timeout=60)
-        require(result.returncode == 0, 'Stow projection failed; no live paths were changed')
-        actual = set()
-        for directory, dirs, names in os.walk(projected, followlinks=False, onerror=unreadable_tree):
-            require(all(not (Path(directory) / name).is_symlink() for name in dirs), 'Stow folded a directory')
-            for name in names:
-                p = Path(directory) / name
-                rel = p.relative_to(projected).as_posix()
-                require(p.is_symlink() and rel in files and
-                        p.resolve(strict=True) == repo / 'packages' / package / 'install' / rel,
-                        'Stow projection differs from the reviewed inventory')
-                actual.add(rel)
-        require(actual == set(files), 'Stow omitted package files')
 
 
 def parent_fd(target, rel, created):

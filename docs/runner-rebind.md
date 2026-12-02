@@ -234,8 +234,12 @@ work. Do not run competing installers against the same target.
 Without override flags, the inventory classifies current links, missing destinations, proven legacy
 links, mapped renames, unmapped legacy residue and unknown conflicts. A regular
 file, dangling/indirect/foreign link, linked parent directory, special source,
-source symlink or custom Stow ignore policy blocks the affected package before
-its mutation. Invalid aggregate selection metadata or Stow mappings refuse the
+source symlink or invalid Stow ignore policy blocks the affected package before
+its mutation. GNU Stow applies each checkout's `.stow-local-ignore` before the
+runner checks included paths. A path excluded by both checkouts is outside the
+migration. An installed link still owned by an older checkout remains legacy
+residue if the destination checkout no longer includes that path. Invalid
+aggregate selection metadata or Stow mappings refuse the
 entire batch before any package writes. Source content/mode differences are
 disclosed; a rebind can therefore also deploy a reviewed payload change, not
 merely move a path. The old checkout must remain available for proof.
@@ -395,12 +399,17 @@ These mappings are package policy, not part of the shared runner export.
 
 ## Transaction and rollback
 
-1. Inventory the full package, relevant old paths, current live links and parents.
-2. Ask GNU Stow to build the expected no-folding layout in an isolated temporary
-   target, with an isolated HOME/cwd and sanitized environment. Verify every
-   generated link. Even dry-run uses this temporary projection, not live Stow.
+1. Ask GNU Stow to build the no-folding layout for the destination and each
+   available source package in isolated temporary targets, with an isolated
+   HOME/cwd and sanitized environment. This honors package-local ignores and the
+   runner's standard exclusions. Ordinary user-package `verify` uses the same
+   projection for the destination package.
+2. Verify every generated link and inventory the selected source contents,
+   package ignore policies, current live links and parents. Dry-run only builds
+   temporary projections.
 3. After confirmation, take a nonblocking advisory lock on the target directory
-   and recompute the inventory. Reject changes since approval.
+   and recompute the inventory. Reject changes to an ignore file even when the
+   resulting link set stays the same.
 4. Save an owner-only journal under `/tmp/runner-rebind-journal-*/before.json`.
 5. Apply validated leaf changes, with no-clobber creation for missing paths and
    atomic replacement for existing proven links. Recheck each before publication.

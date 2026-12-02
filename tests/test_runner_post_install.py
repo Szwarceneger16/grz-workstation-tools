@@ -22,7 +22,8 @@ class DependencyGuardTests(unittest.TestCase):
         self.assertGreater(result.testsRun, 0)
 
 
-@unittest.skipUnless(shutil.which("zsh"), "zsh is needed for isolated install/verify tests")
+@unittest.skipUnless(shutil.which("zsh") and shutil.which("stow"),
+                     "zsh and GNU Stow are needed for isolated install/verify tests")
 class PostInstallVerificationTests(unittest.TestCase):
     def invoke(self, args, *, fail_hook=False):
         helper = fixtures.ExistingReviewFixTests()
@@ -30,6 +31,11 @@ class PostInstallVerificationTests(unittest.TestCase):
             root = Path(directory)
             package = root / "packages/fixture"
             (package / "install").mkdir(parents=True)
+            (root / "stow").mkdir()
+            (root / "stow/fixture").symlink_to("../packages/fixture/install")
+            (root / "scripts").mkdir()
+            source = Path(__file__).resolve().parents[1] / "scripts/stow_user_inventory.py"
+            shutil.copyfile(source, root / "scripts/stow_user_inventory.py")
             (root / "target").mkdir()
             for name in ("install.hook.sh", "verify.hook.sh"):
                 hook = package / name
