@@ -43,6 +43,10 @@ Przy każdym uruchomieniu `cmdhelp` pokazuje krótki status spójności systemu 
 - `audit`, `--audit` — pokaż pełny raport niespójności
 - `-h`, `--help` — pokaż krótką pomoc użycia
 
+Zalecanym katalogiem dla nowych poleceń jest `~/.local/bin`.
+`~/.local/my-custom-bin` to katalog legacy; audyt, listowanie i podpowiedzi
+nadal go uwzględniają dla zgodności z istniejącymi instalacjami.
+
 ## Co pokazuje `--list`
 
 `cmdhelp --list` pokazuje tylko realne entrypointy:
