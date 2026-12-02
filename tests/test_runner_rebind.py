@@ -41,7 +41,8 @@ class RebindTests(unittest.TestCase):
                 p.write_text("fixture\n")
                 p.chmod(0o755)
         (self.repo / "scripts").mkdir()
-        shutil.copy2(ROOT / "scripts/rebind-user-package", self.repo / "scripts/rebind-user-package")
+        for helper in ("rebind-user-package", "stow_user_inventory.py"):
+            shutil.copy2(ROOT / "scripts" / helper, self.repo / "scripts" / helper)
         shutil.copy2(ROOT / "run.sh", self.repo / "run.sh")
         (self.repo / "runner.conf").write_text("RUNNER_ENV_PREFIX=FIXTURE\n")
         for rel in self.files:
@@ -144,8 +145,8 @@ class RebindTests(unittest.TestCase):
     def test_stow_projection_is_checked_before_live_changes(self):
         before = self.state()
         with mock.patch.object(engine.subprocess, "run", return_value=mock.Mock(returncode=1)):
-            with self.assertRaises(engine.Refusal):
-                engine.stow_projection(self.repo, "demo", self.snapshot()["files"])
+            with self.assertRaisesRegex(ValueError, "Stow projection failed"):
+                self.snapshot()
         self.assertEqual(self.state(), before)
 
     def test_new_target_collision_during_publication_is_not_overwritten(self):
@@ -203,15 +204,61 @@ class RebindTests(unittest.TestCase):
         (self.target / ".local/bin").symlink_to(self.old / "packages/demo/install/.local/bin")
         self.assertNotEqual(self.cli("--yes").returncode, 0)
 
-    def test_symlink_payload_and_custom_ignore_are_rejected(self):
+    def test_symlink_payload_is_rejected(self):
         source = self.repo / "packages/demo/install" / self.files[-1]
         source.unlink()
         source.symlink_to(self.old / "packages/demo/install" / self.files[-1])
         self.assertNotEqual(self.cli("--dry-run").returncode, 0)
-        source.unlink()
-        source.write_text("fixture")
-        (self.repo / "packages/demo/install/.stow-local-ignore").write_text("beta\n")
-        self.assertNotEqual(self.cli("--dry-run").returncode, 0)
+
+    def test_native_stow_ignores_are_honored_in_rebind_and_ordinary_verify(self):
+        ignored_file = self.target / self.files[-1]
+        ignored_file.unlink()
+        ignored_file.write_text("local file")
+        ignored_tree = ".config/obsolete/history"
+        for root in (self.repo, self.old):
+            package = root / "packages/demo/install"
+            (package / ".stow-local-ignore").write_text("(?|beta)\n" + r"^/\.config/obsolete" + "\n")
+            (package / ignored_tree).mkdir(parents=True)
+            (package / ignored_tree / "layout.json").write_text("old runtime data")
+        (self.target / ignored_tree).mkdir(parents=True)
+        history = self.target / ignored_tree / "layout.json"
+        history.write_text("live runtime data")
+
+        preview = self.cli("--dry-run")
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertIn("rebind: .local/bin/alpha", preview.stdout)
+        self.assertNotIn("beta", preview.stdout)
+        self.apply()
+        self.assertEqual((self.target / self.files[0]).resolve(), self.repo / "packages/demo/install" / self.files[0])
+        self.assertEqual(ignored_file.read_text(), "local file")
+        self.assertEqual(history.read_text(), "live runtime data")
+        verification = self.command("verify", "demo")
+        self.assertEqual(verification.returncode, 0, verification.stdout + verification.stderr)
+
+    def test_change_to_either_ignore_policy_invalidates_approval(self):
+        for root in (self.repo, self.old):
+            with self.subTest(root=root):
+                policy = root / "packages/demo/install/.stow-local-ignore"
+                policy.write_text("# first rule set\n")
+                snapshot, before = self.snapshot(), self.state()
+                policy.write_text("# second rule set, projects the same links\n")
+                with self.assertRaisesRegex(engine.Refusal, "candidate changed after approval"):
+                    self.apply(snapshot)
+                self.assertEqual(self.state(), before)
+
+    def test_invalid_or_symlinked_ignore_policy_is_refused(self):
+        policy = self.repo / "packages/demo/install/.stow-local-ignore"
+        policy.write_text("[\n")
+        before = self.state()
+        result = self.cli("--dry-run")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Stow projection failed", result.stderr)
+        policy.rename(self.base / "ignore")
+        policy.symlink_to(self.base / "ignore")
+        result = self.cli("--dry-run")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must be a regular file", result.stderr)
+        self.assertEqual(self.state(), before)
 
     def test_new_file_and_directories_created_then_verified(self):
         rel = ".config/example/deep/new"
@@ -592,15 +639,14 @@ class RebindTests(unittest.TestCase):
             snapshot = engine.plan(self.repo, self.target, "demo", roots)
         self.assertIn(self.files[0], snapshot["conflicts"])
 
-    def test_incomplete_source_tree_is_not_silently_accepted(self):
+    def test_incomplete_projection_is_not_silently_accepted(self):
         original = os.scandir
-        blocked = self.old / "packages/demo/install/.local/bin"
         def scan(path):
-            if path == str(blocked):
+            if "runner-stow-projection-" in str(path) and str(path).endswith("/.local/bin"):
                 raise PermissionError("fixture inaccessible subtree")
             return original(path)
         with mock.patch.object(engine.os, "scandir", side_effect=scan):
-            with self.assertRaisesRegex(engine.Refusal, "complete package tree"):
+            with self.assertRaisesRegex(ValueError, "complete Stow projection"):
                 engine.plan(self.repo, self.target, "demo", [self.old])
 
     def test_discovered_source_cannot_execute_configuration_or_hooks(self):
