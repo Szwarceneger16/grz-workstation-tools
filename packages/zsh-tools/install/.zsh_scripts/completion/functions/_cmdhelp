@@ -3,15 +3,14 @@
 emulate -L zsh
 setopt local_options noshwordsplit null_glob extended_glob bare_glob_qual
 
-local cmdhelp_root cmdhelp_functions_root cmdhelp_bin_root
+local cmdhelp_root cmdhelp_functions_root bin_root
 local file name word cur
 local has_list_option=0
 local first_non_option=""
-local -a topics scopes global_options post_topic_options
+local -a topics scopes global_options post_topic_options bin_roots
 
 cmdhelp_root="${__CMDHELP_ROOT:-${ZSH_TOOLS_ROOT:-$HOME/.zsh_scripts}/cmdhelp}"
 cmdhelp_functions_root="${__CMDHELP_FUNCTIONS_ROOT:-${ZSH_TOOLS_ROOT:-$HOME/.zsh_scripts}/functions}"
-cmdhelp_bin_root="${__CMDHELP_BIN_ROOT:-$HOME/.local/my-custom-bin}"
 
 topics=()
 
@@ -43,11 +42,14 @@ fi
 
 topics+=("cmdhelp" "audit")
 
-if [[ -d "$cmdhelp_bin_root" ]]; then
-  for file in "$cmdhelp_bin_root"/*(N); do
-    [[ -x "$file" && ! -d "$file" ]] || continue
-    name="${file:t}"
-    topics+=("$name")
+if (( $+functions[__cmdhelp_managed_bin_names] )); then
+  topics+=("${(@f)$(__cmdhelp_managed_bin_names)}")
+else
+  bin_roots=("${__CMDHELP_BIN_ROOT:-$HOME/.local/my-custom-bin}" "$HOME/.local/bin")
+  for bin_root in "${bin_roots[@]}"; do
+    for file in "$bin_root"/*(N); do
+      [[ -f "$file" && -x "$file" ]] && topics+=("${file:t}")
+    done
   done
 fi
 

@@ -11,8 +11,11 @@ fi
 if (( ! ${+__CMDHELP_FUNCTIONS_ROOT} )); then
   typeset -gr __CMDHELP_FUNCTIONS_ROOT="${ZSH_TOOLS_ROOT:-$HOME/.zsh_scripts}/functions"
 fi
-if (( ! ${+__CMDHELP_BIN_ROOT} )); then
-  typeset -gr __CMDHELP_BIN_ROOT="${HOME}/.local/my-custom-bin"
+if (( ! ${+__CMDHELP_BIN_ROOTS} )); then
+  typeset -gra __CMDHELP_BIN_ROOTS=(
+    "${__CMDHELP_BIN_ROOT:-$HOME/.local/my-custom-bin}"
+    "$HOME/.local/bin"
+  )
 fi
 
 __get_cmdhelp_root() {
@@ -117,14 +120,14 @@ __cmdhelp_managed_bin_names() {
   emulate -L zsh
   setopt local_options null_glob
 
-  local -a files names
-  local file
+  local -a names
+  local root file
 
-  files=("${__CMDHELP_BIN_ROOT}"/*(N))
-  for file in "${files[@]}"; do
-    [[ -f "$file" || -L "$file" ]] || continue
-    [[ -x "$file" ]] || continue
-    names+=("${file:t}")
+  for root in "${__CMDHELP_BIN_ROOTS[@]}"; do
+    for file in "$root"/*(N); do
+      [[ -f "$file" && -x "$file" ]] || continue
+      names+=("${file:t}")
+    done
   done
 
   print -rl -- ${(ou)names}
@@ -134,18 +137,20 @@ __cmdhelp_active_bin_names() {
   emulate -L zsh
 
   local -a managed active
-  local name resolved expected
+  local name resolved root expected
 
   managed=("${(@f)$(__cmdhelp_managed_bin_names)}")
 
   for name in "${managed[@]}"; do
     resolved="$(whence -p -- "$name" 2>/dev/null)"
-    expected="${__CMDHELP_BIN_ROOT}/${name}"
-
     [[ -n "$resolved" ]] || continue
-    [[ "${resolved:A}" == "${expected:A}" ]] || continue
 
-    active+=("$name")
+    for root in "${__CMDHELP_BIN_ROOTS[@]}"; do
+      expected="$root/$name"
+      [[ -f "$expected" && -x "$expected" && "${resolved:A}" == "${expected:A}" ]] || continue
+      active+=("$name")
+      break
+    done
   done
 
   print -rl -- ${(ou)active}

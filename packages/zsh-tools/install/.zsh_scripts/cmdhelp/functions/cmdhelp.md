@@ -43,12 +43,16 @@ Przy każdym uruchomieniu `cmdhelp` pokazuje krótki status spójności systemu 
 - `audit`, `--audit` — pokaż pełny raport niespójności
 - `-h`, `--help` — pokaż krótką pomoc użycia
 
+Zalecanym katalogiem dla nowych poleceń jest `~/.local/bin`.
+`~/.local/my-custom-bin` to katalog legacy; audyt, listowanie i podpowiedzi
+nadal go uwzględniają dla zgodności z istniejącymi instalacjami.
+
 ## Co pokazuje `--list`
 
 `cmdhelp --list` pokazuje tylko realne entrypointy:
 
 - funkcje publiczne, które są aktualnie załadowane do powłoki
-- komendy z `~/.local/bin`, które są faktycznie aktywne na `PATH`
+- komendy z `~/.local/bin` i `~/.local/my-custom-bin`, które są faktycznie aktywne na `PATH`
 
 ## Co pokazuje `audit`
 
@@ -62,21 +66,21 @@ Pokazuje wpisy istniejące w:
 Dla których nie ma odpowiadającego:
 
 - załadowanego entrypointu funkcji
-- aktywnej komendy z `~/.local/bin` na `PATH`
+- aktywnej komendy z `~/.local/bin` i `~/.local/my-custom-bin` na `PATH`
 
 ### Entrypointy bez helpa
 
 Pokazuje:
 
 - załadowane funkcje bez pliku helpa
-- aktywne komendy z `~/.local/bin` bez pliku helpa
+- aktywne komendy z `~/.local/bin` i `~/.local/my-custom-bin` bez pliku helpa
 
 ### Nieaktywne entrypointy
 
 Pokazuje:
 
 - pliki funkcji z `~/.zsh_scripts/functions`, które nie zostały załadowane do bieżącej powłoki
-- pliki z `~/.local/bin`, które nie są aktywne na `PATH` albo są shadowed przez inną komendę o tej samej nazwie
+- pliki z `~/.local/bin` i `~/.local/my-custom-bin`, które nie są aktywne na `PATH` albo są shadowed przez inną komendę o tej samej nazwie
 
 ## Przykłady
 
