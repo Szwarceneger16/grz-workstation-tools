@@ -129,6 +129,11 @@ branchclear() {
   local current_branch branch tracking_status upstream_remote branch_ref branch_oid base_tree
   local merge_base_oid merged_tree_oid merge_rc reason note pr_number
   local worktree_dir worktree_status observed_oid inside_worktree
+  # Declared once here: re-declaring a bare `local name` inside the branch
+  # loop would echo `name=''` to stdout under zsh 5.9. Plain assignments
+  # below reset these per iteration without any echo.
+  local -a worktree_excludes
+  local extra_glob
 
   while (( $# )); do
     case "$1" in
@@ -222,7 +227,30 @@ branchclear() {
     # Do not alter linked worktrees until the branch has passed the proof.
     worktree_dir=$(_branchclear_worktree_for "$branch") || worktree_dir=''
     if [[ -n "$worktree_dir" && "$mode" == 'safe' ]]; then
-      worktree_status=$(git -C "$worktree_dir" status --porcelain --ignored --untracked-files=all 2>/dev/null) || {
+      # Linked worktrees normally hold build artifacts (node_modules, dist,
+      # .turbo, .astro, husky internals, generated CSS). Those are expected
+      # leftovers, not local data, so exclude them from the cleanliness check.
+      # Anything else modified, untracked, or ignored (env files, real local
+      # data) still blocks removal. Extend the list with
+      # BRANCHCLEAR_WORKTREE_IGNORE: space-separated glob patterns matched
+      # against paths relative to the worktree root.
+      worktree_excludes=(
+        ':(exclude,glob)**/node_modules/**'
+        ':(exclude,glob)**/node_modules'
+        ':(exclude,glob)**/dist/**'
+        ':(exclude,glob)**/dist'
+        ':(exclude,glob)**/.turbo/**'
+        ':(exclude,glob)**/.turbo'
+        ':(exclude,glob)**/.astro/**'
+        ':(exclude,glob)**/.astro'
+        ':(exclude,glob)**/.husky/_/**'
+        ':(exclude,glob)**/.husky/_'
+        ':(exclude,glob)**/*.generated.css'
+      )
+      for extra_glob in ${=BRANCHCLEAR_WORKTREE_IGNORE}; do
+        [[ -n "$extra_glob" ]] && worktree_excludes+=(":(exclude,glob)$extra_glob")
+      done
+      worktree_status=$(git -C "$worktree_dir" status --porcelain --ignored --untracked-files=all -- . "${(@)worktree_excludes}" 2>/dev/null) || {
         print -r -- "Skipping '$branch': cannot inspect linked worktree $worktree_dir."
         continue
       }
