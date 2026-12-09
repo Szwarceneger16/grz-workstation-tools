@@ -38,7 +38,11 @@ branchclear --help
    of `GH_HOST`. SSH configuration evaluation uses the owner's normal config;
    `ssh -G` does not connect or authenticate.
 5. Check any linked worktree **after** proving safety. Keep worktrees containing
-   modified, untracked, or ignored files. Remove only clean linked worktrees.
+   modified, untracked, or ignored files, excluding known build artifacts
+   (`node_modules`, `dist`, `.turbo`, `.astro`, `.husky/_`, `*.generated.css`)
+   that do not count as local data. Remove only worktrees whose remaining
+   status is empty. Add more exclusion globs via `BRANCHCLEAR_WORKTREE_IGNORE`
+   (space-separated glob patterns relative to the worktree root).
 6. Check that the local branch SHA has not changed during verification, then
    delete its local reference. Remote branches are never deleted.
 
@@ -65,6 +69,21 @@ links) depend on it. Clean Git status does not establish that an installation
 is independent of the worktree. Follow that repository's supported rebind
 procedure before cleanup when links still depend on the retiring source.
 
+## Environment
+
+`BRANCHCLEAR_WORKTREE_IGNORE` — space-separated glob patterns added to the
+built-in build-artifact exclusions when a linked worktree is checked in safe
+mode. Patterns match paths relative to the worktree root. Use it for a
+one-off pass when the only remaining entries are files you have confirmed
+disposable:
+
+~~~sh
+BRANCHCLEAR_WORKTREE_IGNORE='.local/** apps/web/.env' branchclear
+~~~
+
+The variable never affects `--force` mode, never hides modified tracked
+files, and never hides untracked or ignored files outside the listed globs.
+
 ## Force mode
 
 branchclear --force explicitly overrides merge verification for '[gone]'
@@ -84,7 +103,11 @@ failure or merge conflicts.
 - Merged PR did not prove ancestry/reachability: inspect extra local commits,
   the PR's exact head and whether its merge result remains in the target history.
 - Linked worktree contains changes: preserve or move its data and handle that
-  worktree explicitly before retrying.
+  worktree explicitly before retrying. Build artifacts (`node_modules`,
+  `dist`, `.turbo`, `.astro`, `.husky/_`, `*.generated.css`) are excluded
+  automatically and never block cleanup. If the only remaining entries are
+  known-disposable files, re-run with `BRANCHCLEAR_WORKTREE_IGNORE` covering
+  those globs instead of editing the worktree by hand.
 - Branch tip changed during verification: retry after other Git operations
   have stopped.
 - No valid origin default branch: repair origin/HEAD or fetch the intended
